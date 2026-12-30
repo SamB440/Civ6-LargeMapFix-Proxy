@@ -6,7 +6,7 @@
 // Civ VI ships TWO executables -- CivilizationVI.exe (DirectX 11) and
 // CivilizationVI_DX12.exe -- and its launcher asks which to run. Both import version.dll,
 // so this proxy loads into either, but every patch site here is an address in the DX12
-// binary and the two are different code (.text is 0xFA3FCC against 0xF94E2C). On DX11
+// binary and the two are different code (.text is 0xFA421C against 0xF9509C). On DX11
 // every site fails its verification and nothing is applied, which is correct but says
 // nothing useful: "320 sites do not match this build" reads like a game update.
 //
@@ -55,6 +55,19 @@ inline bool IsDX12() {
         if (a != b) return false;
     }
     return want[i] == 0 && name[i] == 0;   // both ended together: a full match
+}
+
+// False if the main image is too small to be either game executable. The game ships
+// helpers beside itself that import version.dll too -- FiraxisBugReporter.exe is 1.5 MB --
+// so this proxy loads into them, and every patch site is far past the end of their image.
+// Just reading a site to verify it faults there. Both game executables are over 48 MB, and
+// 16 MB is the span the patch code treats as .text.
+inline bool IsGameSized() {
+    const BYTE* mod = (const BYTE*)GetModuleHandleW(nullptr);
+    if (!mod) return false;
+    const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)
+        (mod + ((const IMAGE_DOS_HEADER*)mod)->e_lfanew);
+    return nt->OptionalHeader.SizeOfImage >= 0x1000000;
 }
 
 }  // namespace HostExe

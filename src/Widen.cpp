@@ -119,6 +119,10 @@
 // Mode 1 is the whole point: it separates "did I find every reference" from "does
 // a bigger limit work", so a failure in either has an unambiguous cause.
 
+// Addresses in the commentary above are from the August 2026 build this was diagnosed on.
+// The tables and constants below target the November 2026 build; "Build history" in
+// LARGE-MAP-FIX.md converts one to the other.
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <intrin.h>
@@ -138,31 +142,31 @@ namespace {
 // The two immediates that ARE the limit, as opposed to the two that merely size
 // the constructor's memsets. Mode 1 applies the memsets (the layout really did
 // change) but not these.
-const uint32_t RVA_GATE   = 0x940642;   // AddDynamicResource: cmp ecx, 0x8000
-const uint32_t RVA_ORIGIN = 0x94064D;   // AddDynamicResource: mov edi, 0x8000
+const uint32_t RVA_GATE   = 0x941452;   // AddDynamicResource: cmp ecx, 0x8000
+const uint32_t RVA_ORIGIN = 0x94145D;   // AddDynamicResource: mov edi, 0x8000
 // AddStaticResource is a separate function with its own gate on the SAME
 // combined count. Widening only the dynamic one let dynamics reach 65535 while
 // statics stayed capped at 32768 -- which the game logged, then turned into a
 // CreatePlacedResource failure and a NULL deref in its own rollback path.
-const uint32_t RVA_GATE_S = 0x941561;   // AddStaticResource:  cmp ecx, 0x8000
+const uint32_t RVA_GATE_S = 0x942371;   // AddStaticResource:  cmp ecx, 0x8000
 // The handle-space top, replicated as `0x8000 - dynamic_count` in three more
 // places. These belong with the gate and the origin, not with the array sizes:
 // they only make sense once the origin has actually moved, so mode 1 skips them
 // and stays behaviour-identical.
-const uint32_t RVA_TOP[] = { 0x96A3E1, 0x96B55F, 0x96C9AB };
+const uint32_t RVA_TOP[] = { 0x96B2D1, 0x96C44F, 0x96D89B };
 // NumDescriptors for the four D3D12 descriptor heaps that are indexed by the raw
-// handle (one RTV, three CBV_SRV_UAV, all created in 0x1409515ba). They live
+// handle (one RTV, three CBV_SRV_UAV, all created in 0x1409524FA). They live
 // outside the object, so mode 1 must leave them alone; but the moment the origin
 // moves to 0xFFFF the first dynamic resource indexes past the end of a
 // 0x8000-descriptor heap and the driver faults. 0x8000 -> 0x10000.
-const uint32_t RVA_HEAP[] = { 0x951DC7, 0x951E26, 0x951E4D, 0x951E9B };
-// The stack frame of 0x14095FDE0, which holds a 2-bits-per-handle bitmap as a
+const uint32_t RVA_HEAP[] = { 0x952D07, 0x952D66, 0x952D8D, 0x952DDB };
+// The stack frame of 0x140960C20, which holds a 2-bits-per-handle bitmap as a
 // LOCAL. Growing 0x2058 -> 0x4058 doubles the bitmap and its memset in one edit
 // (the clear length is `lea edx,[rax-0x58]`), and everything at or above 0x2030
 // shifts by +0x2000. Mode 1 must not touch any of it: a half-shifted frame is
 // far worse than an unwidened one. Contiguous range, so a bounds test covers it
-// -- the function body is 0x95FDE0..0x96013F and nothing else lives in there.
-const uint32_t FRAME_LO = 0x95FDE0, FRAME_HI = 0x960140;
+// -- the function body is 0x960C20..0x960F7F and nothing else lives in there.
+const uint32_t FRAME_LO = 0x960C20, FRAME_HI = 0x960F80;
 
 bool IsLimitEdit(uint32_t rva) {
     if (rva == RVA_GATE || rva == RVA_ORIGIN || rva == RVA_GATE_S) return true;
@@ -352,9 +356,26 @@ void Apply(HMODULE self) {
     g_mod = (BYTE*)GetModuleHandleW(nullptr);
     if (!g_mod) { buf("[widen] no main module - NOT APPLIED\n"); return; }
 
+    // The object must lie inside this image before anything below reads it. The DX11
+    // executable is far smaller (0x370C000 against 0xFE5D000), so there OBJ_RVA is past
+    // its end, and reading it faulted inside DllMain instead of declining to patch.
+    const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)
+        (g_mod + ((const IMAGE_DOS_HEADER*)g_mod)->e_lfanew);
+    if (nt->OptionalHeader.SizeOfImage < OBJ_RVA + OLD_SPAN) {
+        char exe[MAX_PATH];
+        HostExe::Name(exe, sizeof(exe));
+        buf("[widen] %s is 0x%X bytes, too small to hold the resource list at "
+            "module+0x%X - NOTHING APPLIED. %s\n", exe,
+            nt->OptionalHeader.SizeOfImage, OBJ_RVA,
+            HostExe::IsDX12() ? "The game has most likely been updated."
+                              : "*** WRONG EXECUTABLE *** These patches target "
+                                "CivilizationVI_DX12.exe. Relaunch and choose DirectX 12.");
+        return;
+    }
+
     BYTE* obj = g_mod + OBJ_RVA;
 
-    // The constructor at 0x140973ff0 is a CRT initialiser and must build the NEW
+    // The constructor at 0x140974ef0 is a CRT initialiser and must build the NEW
     // layout. If the object is already non-zero we are too late, and relocating
     // now would strand live state in the old block.
     for (int i = 0; i < 128; ++i)

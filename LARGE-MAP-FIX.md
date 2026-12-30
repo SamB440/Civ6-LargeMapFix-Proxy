@@ -9,8 +9,10 @@ the rest turned out to be **downstream of the first limit**, and only the cheape
 kept, as backstops. This document is ordered causally: the root cause first, then what it
 was breaking.
 
-All addresses are for the Steam DX12 build with `.text` at `0x140001000`, size
-`16400332`.
+Addresses in this document are for the **August 2026** Steam DX12 build the crashes were
+diagnosed on (`.text` at `0x140001000`, size `16400332`). The patch tables target the
+**November 2026** build (size `16400924`); [Build history](#build-history) converts
+between the two.
 
 | | | stock | after |
 | --- | --- | --- | --- |
@@ -20,7 +22,7 @@ All addresses are for the Steam DX12 build with `.text` at `0x140001000`, size
 | Fix D | deferred-destroy queue validation | — | guard |
 | Fix E | collection walker NULL check | — | guard |
 
-**Tested:** a large map played through with `exhausted=0` and `capped=0`, including a
+**Tested (August 2026 build):** a large map played through with `capped=0`, including a
 **Gathering Storm rising sea level** event — which re-generates coastal terrain mid-game,
 exercising the descriptor allocator and the renderer hardest — with no crash.
 
@@ -539,21 +541,26 @@ Environment variables, all optional:
 [capfix] host: CivilizationVI_DX12.exe
 [widen] mode 2 (CivFixWiden.txt=2, CIVFIX_WIDEN=unset)
 [widen] verified all 320 sites against the loaded image
-[widen] mode 2: relocated the resource list from module+0x6DB3840 to ... handle limit = 65535
+[widen] mode 2: relocated the resource list from module+0x6DB4840 to ... handle limit = 65535
 [capfix] index13: 6 of 6 mask sites widened 0xFFF -> 0x1FFF in DllMain, before the
          game could produce a record - the terrain descriptor index is now 13 bits
          (8192 addressable slots, up from 4096)
 [capfix] descriptor limit = 8192
 [capfix] heap: sink buffers come from the game's own imported _aligned_malloc ...
 [capfix] descriptor allocator: located at ... check bytes verified at +0xA8
-[capfix] AddDynamicResource: located at ... check bytes verified at +0x62
-[capfix] retire queue A (0x144491600): located at ... check bytes verified at +0x12B
-[capfix] retire queue B (0x144491618): located at ... check bytes verified at +0x12B
+[capfix] AddDynamicResource: found ... check bytes at +0x62 do not match ... NOT HOOKED
+[capfix] retire queue A (0x144492600): located at ... check bytes verified at +0x12B
+[capfix] retire queue B (0x144492618): located at ... check bytes verified at +0x12B
 [capfix] retire guards: 2 of 2 installed
-[capfix] collection walker (0x140954490): located at ... check bytes verified at +0x20
+[capfix] collection walker (0x1409553d0): located at ... check bytes verified at +0x20
 ```
 
-During play, `res: exhausted=0` and `desc: capped=0` say both limits are holding.
+The `AddDynamicResource` line is expected in mode 2: that hook only counts allocations, and
+it checks for the stock limit that Fix A has already rewritten. Its `res: exhausted=0` is
+therefore meaningless there. In mode 1 the hook installs and the counter is real.
+
+During play, `desc: capped=0` here and no `attempting to add more than 32768 items` errors
+in the game's `Renderer.log` say both limits are holding.
 
 `MISSED SITE` or `POISON DISTURBED` from `[widen]` means a reference to the relocated
 object was not rewritten. That is the one failure worth stopping for.
@@ -564,7 +571,7 @@ original behaviour rather than writing to an address it has not confirmed.
 
 `WRONG EXECUTABLE` means the host is `CivilizationVI.exe`, the DirectX 11 build. Both
 executables import `version.dll`, so the proxy loads into either, but the patch sites are
-DX12 addresses and the two are different code (`.text` `0xFA3FCC` against `0xF94E2C`).
+DX12 addresses and the two are different code (`.text` `0xFA421C` against `0xF9509C`).
 Nothing applies. The name is checked purely so the log can say this — the site
 verification remains the authority, so an unrecognised name never blocks a patch and a
 renamed executable still works.
@@ -580,3 +587,35 @@ The two hooks are located by byte signature with a corroborating check pattern a
 offset, so they tolerate minor patches. Fix A's 320 sites and Fix B's 6 mask sites are
 hardcoded RVAs, each verified before use. A game update will likely invalidate the RVAs first; the log will say so, and
 those patches will simply not install.
+
+## Build history
+
+| build | exe linked | `.text` size | resource list | status |
+| --- | --- | --- | --- | --- |
+| August 2026 | — | `16400332` | `module+0x6DB3840` | release 1.0.0 |
+| November 2026 | 2026-11-11 | `16400924` | `module+0x6DB4840` | current |
+
+The November update recompiled the executable without changing any structure this fix
+depends on: the resource list keeps its size and field offsets, and every one of the 320
+sites and 6 index masks has an instruction-for-instruction counterpart. Only addresses
+moved. To convert an August address in this document, add:
+
+| August address | add |
+| --- | --- |
+| `0x140618013`–`0x14061d000` (chunk loader) | `0xD30` |
+| `0x140940389`–`0x14094f401` | `0xE10` |
+| `0x14094f475`–`0x1409598d0` | `0xF40` |
+| `0x140959a29`–`0x140962d77` | `0xE40` |
+| `0x14096344d`–`0x140973765` | `0xEF0` |
+| `0x1409737e0`–`0x14097b8f5` | `0xF00` |
+| `0x140ac2009`–`0x140ac45fa` (terrain grid) | `0x6B0` |
+| `.data` globals (`0x144…` and up) | `0x1000` |
+
+Two short stretches inside those ranges, `0x14094a51f`–`0x14094a6f4` and
+`0x14096a5de`–`0x14096a90c`, were themselves edited by the update and do not convert by a
+fixed offset.
+
+The 276 references to the object were found twice, independently: by carrying the old
+table forward, and by re-deriving them from the new executable. Both gave the same set.
+The other 44 sites (limits, sizes and the one grown stack frame) were carried forward and
+checked against the new bytes.

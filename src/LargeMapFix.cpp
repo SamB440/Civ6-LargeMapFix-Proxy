@@ -13,6 +13,10 @@
 // the index13 section widens the field itself from 12 bits to 13, so the table can hold
 // 8192 descriptors rather than 4096, and the cap simply moves up to match.
 //
+// Addresses in this file's commentary are from the August 2026 build the crashes were
+// diagnosed on; the signatures and tables target the November 2026 build. "Build history"
+// in LARGE-MAP-FIX.md converts one to the other.
+//
 // ROOT CAUSE (see LARGE-MAP-FIX.md, "Fix B -- the 12-bit terrain descriptor index")
 //
 // The grid owns a descriptor slot allocator at 0x140ac3ce0:
@@ -97,7 +101,7 @@ static const LONG WIDE_LIMIT    = 8192;        // ...once index13 makes it 13 bi
 static const SIZE_T SINK_BYTES  = 128 * 1024;  // >= 8191*10+6, the full 13-bit B range
 static const DWORD  SINK_PIN    = 0x40000000;  // refcount floor: never swept
 
-// Entry of Alloc @0x140ac3ce0. First instruction is exactly 5 bytes, so a jmp rel32
+// Entry of Alloc @0x140ac4390. First instruction is exactly 5 bytes, so a jmp rel32
 // detour steals one whole instruction and leaves no partial tail.
 //   48 89 5C 24 18   mov qword ptr [rsp+0x18], rbx
 static const BYTE SIG_ALLOC[] = {
@@ -223,10 +227,10 @@ static const int RL_LIMIT       = 0x8000;    // stock value, from cmp ecx,0x8000
 // are `nop dword ptr [rax]` padding), so returning without calling through is a no-op.
 static const BYTE SIG_RETIRE_A[] = {
     0x48,0x89,0x5C,0x24,0x08, 0x57, 0x48,0x83,0xEC,0x60, 0x48,0x8B,0xD9,
-    0x33,0xC0, 0xB9,0x01,0x00,0x00,0x00, 0xF0,0x0F,0xB1,0x0D, 0x14,0x48,0xB2,0x03 };
+    0x33,0xC0, 0xB9,0x01,0x00,0x00,0x00, 0xF0,0x0F,0xB1,0x0D, 0x24,0x49,0xB2,0x03 };
 static const BYTE SIG_RETIRE_B[] = {
     0x48,0x89,0x5C,0x24,0x08, 0x57, 0x48,0x83,0xEC,0x60, 0x48,0x8B,0xD9,
-    0x33,0xC0, 0xB9,0x01,0x00,0x00,0x00, 0xF0,0x0F,0xB1,0x0D, 0x94,0x12,0xB2,0x03 };
+    0x33,0xC0, 0xB9,0x01,0x00,0x00,0x00, 0xF0,0x0F,0xB1,0x0D, 0xA4,0x13,0xB2,0x03 };
 // The two share a 24-byte prologue and are told apart by the spinlock's rip displacement
 // in the final four bytes. Corroborate with the delay initialiser both must contain:
 //   mov dword ptr [rax+rcx*8+8], 3
@@ -1154,11 +1158,11 @@ static DWORD WINAPI Worker(LPVOID) {
         bool a = FindAndDetour(text, tsize, SIG_RETIRE_A, sizeof(SIG_RETIRE_A),
                                CHK_DELAY, sizeof(CHK_DELAY), CHK_DELAY_AT,
                                (void*)&HkRetireA, (void**)&g_origRetireA,
-                               "retire queue A (0x144491600)");
+                               "retire queue A (0x144492600)");
         bool bq = FindAndDetour(text, tsize, SIG_RETIRE_B, sizeof(SIG_RETIRE_B),
                                 CHK_DELAY, sizeof(CHK_DELAY), CHK_DELAY_AT,
                                 (void*)&HkRetireB, (void**)&g_origRetireB,
-                                "retire queue B (0x144491618)");
+                                "retire queue B (0x144492618)");
         guards = a || bq;
         logf("[capfix] retire guards: %d of 2 installed - an object queued for deferred "
              "destruction is now validated before the drain can dereference it\n",
@@ -1169,7 +1173,7 @@ static DWORD WINAPI Worker(LPVOID) {
         guards |= FindAndDetour(text, tsize, SIG_WALK, sizeof(SIG_WALK),
                               CHK_WALK, sizeof(CHK_WALK), CHK_WALK_AT,
                               (void*)&HkWalk, (void**)&g_origWalk,
-                              "collection walker (0x140954490)");
+                              "collection walker (0x1409553d0)");
     }
 
     if (!one && !two && !guards) {

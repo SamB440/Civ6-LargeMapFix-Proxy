@@ -2,6 +2,21 @@ Fixes Civilization VI crashes on maps larger than the vanilla ceiling, by wideni
 hard limits in the renderer at load time. Developed against 180×94 and 200×100, the
 largest the game offers; the folklore limit is 128×80.
 
+## What's new
+
+- **Updated for the November 2026 game update.** That update moved every address the fix
+  patches, so release 1.0.0 detects the mismatch and leaves both limits at stock. This
+  release targets the updated game only.
+- **Launching the DirectX 11 executable no longer risks a crash at startup.** The fix
+  read past the end of that smaller executable before noticing it was the wrong one. It
+  now declines cleanly and says so in the log.
+- **The game's bug reporter no longer crashes.** `FiraxisBugReporter.exe` loads
+  `version.dll` as well, and the fix faulted inside it. The fix now does nothing there.
+
+Tested on the updated game in a short session on a large map that went past both stock
+limits (34,759 resource handles, over 4,096 descriptors) without a crash. Longer play on
+this build has not been tested yet.
+
 ## What it fixes
 
 | limit | stock | after |
@@ -53,8 +68,9 @@ strongest guarantee.
 ## Checking it worked
 
 `LargeMapFix.log` appears beside the DLL. Expect `handle limit = 65535`, `6 of 6 mask
-sites widened`, and then `exhausted=0` / `capped=0` during play. `MISSED SITE` or
-`POISON DISTURBED` is the one failure worth stopping for.
+sites widened`, and then `capped=0` during play. The game's own `Renderer.log` should have
+no `attempting to add more than 32768 items` errors. `MISSED SITE` or `POISON DISTURBED`
+is the one failure worth stopping for. `AddDynamicResource ... NOT HOOKED` is expected.
 
 ## Credit
 

@@ -34,7 +34,7 @@ instruction, the caller chain, the evidence, and why each patch is narrow.
 **The DX11 vs DX12 choice matters and is easy to get wrong.** Civ VI ships two
 executables, and its launcher asks which to use. Both import `version.dll`, so the proxy
 loads either way — but every patch site is an address in the DX12 binary, and the two
-have different code (`.text` is `0xFA3FCC` in DX12, `0xF94E2C` in DX11). Launch DX11 and
+have different code (`.text` is `0xFA421C` in DX12, `0xF9509C` in DX11). Launch DX11 and
 every site fails its verification, nothing is applied, and the game crashes exactly as it
 did before.
 
@@ -78,7 +78,10 @@ validate a pointer the game dereferences unchecked. See LARGE-MAP-FIX.md.
 
 ### Tested
 
-- A large map played through with no crash, `exhausted=0` and `capped=0`.
+- **November 2026 build:** a large map holding 34,759 resource handles and over 4,096
+  descriptors, past both stock limits, with no crash and no limit errors. This was a short
+  session; the longer tests below were on the August 2026 build.
+- A large map played through with no crash and `capped=0`.
 - **Gathering Storm rising sea level**, through an actual flooding event — no crash. That
   one matters: sea level rise re-generates coastal terrain mid-game, which drives the
   descriptor allocator and the renderer harder than ordinary play.
@@ -126,20 +129,26 @@ than breaking it. Sort that out first.
 [capfix] host: CivilizationVI_DX12.exe
 [widen] mode 2 (CivFixWiden.txt=2, ...)
 [widen] verified all 320 sites against the loaded image
-[widen] mode 2: relocated the resource list from module+0x6DB3840 to ... handle limit = 65535
+[widen] mode 2: relocated the resource list from module+0x6DB4840 to ... handle limit = 65535
 [capfix] index13: 6 of 6 mask sites widened 0xFFF -> 0x1FFF in DllMain ...
 [capfix] descriptor limit = 8192
 [capfix] descriptor allocator: located at ... check bytes verified at +0xA8
 ```
 
-Then during play, `res: exhausted=0` and `desc: capped=0` are the two numbers that say
-both limits are holding.
+Then during play, two things say the limits are holding: `desc: capped=0` in this log, and
+no `attempting to add more than 32768 items` errors in the game's own `Renderer.log`, in
+`%LOCALAPPDATA%\Firaxis Games\Sid Meier's Civilization VI\Logs`. (The game prints 32768
+there even when the limit has been raised.)
+
+Ignore `res: exhausted=0` in mode 2. The hook behind that counter checks for the stock
+limit, which the widening has already changed, so it logs `AddDynamicResource: ... NOT
+HOOKED` and never counts anything. That line is expected and harmless.
 
 **`MISSED SITE` or `POISON DISTURBED` from `[widen]` is the one failure worth stopping
 for** — it means a reference to the relocated object was not rewritten.
 
 `NOT PATCHED` or `NOT HOOKED` means a patch declined to apply because a byte signature or
-check pattern did not match — almost always a game update. It then leaves that code path
+check pattern did not match — `AddDynamicResource` aside, almost always a game update. It then leaves that code path
 at original behaviour rather than writing to an address it has not confirmed.
 
 ## Configuration
@@ -198,7 +207,8 @@ applied rather than something half-applied.
 A game update will most likely invalidate the RVAs first. The log will say so, and those
 patches simply will not install.
 
-Developed against the Steam DX12 build with `.text` at `0x140001000`, size `16400332`.
+Developed against the Steam DX12 build with `.text` at `0x140001000`, size `16400924`
+(the November 2026 update).
 
 ## Layout
 

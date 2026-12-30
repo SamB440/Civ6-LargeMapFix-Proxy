@@ -29,6 +29,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "HostExe.h"
 #include "LargeMapFix.h"
 #include "Widen.h"
 
@@ -53,6 +54,9 @@
 BOOL APIENTRY DllMain(HMODULE self, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
+        // In the game's helper programs, only forward. Nothing here applies to them, and
+        // their worker would compete with the game's for LargeMapFix.log.
+        if (!HostExe::IsGameSized()) return TRUE;
         // The resource-list relocation is the one thing that CANNOT go on the worker
         // thread: the object's constructor is one of the exe's own CRT initialisers
         // and runs as soon as this returns, so a thread would lose the race and the
